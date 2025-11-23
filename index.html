@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Music Malawi</title>
+    
+    <!-- React & Babel -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- FIREBASE SDKs -->
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-storage-compat.js"></script>
+
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        bgMain: '#0B0F15',
+                        bgSidebar: '#05070A',
+                        bgPlayer: '#131821',
+                        bgCard: '#1C232E',
+                        brandRed: '#D11C28',
+                        brandGreen: '#149942',
+                        accentBlue: '#2C64E3'
+                    },
+                    fontFamily: { sans: ['Inter', 'sans-serif'] }
+                }
+            }
+        }
+    </script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #0B0F15; color: white; }
+        .hero-gradient { background: linear-gradient(90deg, #1f2937 0%, rgba(31,41,55,0) 100%), url('https://images.unsplash.com/photo-1518609878373-06d740f60d8b?q=80&w=2000&auto=format'); background-size: cover; }
+        .card-hover:hover { transform: translateY(-4px); box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.5); }
+    </style>
+</head>
+<body class="h-screen overflow-hidden">
+    
+    <div id="root" class="h-full w-full"></div>
+
+    <script type="text/babel" data-presets="typescript,react">
+        
+        /***************************************************
+         * YOUR SPECIFIC CONFIG (Extracted from Screenshot)
+         ***************************************************/
+        
+        const firebaseConfig = {
+            apiKey: "AIzaSyAzjRFRZW8xNgT_m7UZPf6xA3Lb26yR2-0",
+            authDomain: "smart-music-malawi.firebaseapp.com",
+            databaseURL: "https://smart-music-malawi-default-rtdb.firebaseio.com",
+            projectId: "smart-music-malawi",
+            storageBucket: "smart-music-malawi.firebasestorage.app",
+            messagingSenderId: "10633309458",
+            appId: "1:10633309458:web:a6a3670403a4623e3697cb",
+            measurementId: "G-2FM034ZJK1"
+        };
+
+        // --- DO NOT TOUCH BELOW THIS LINE ---
+
+        // Initialize Firebase
+        if (!firebase.apps.length) {
+            firebase.initializeApp(firebaseConfig);
+        }
+
+        const auth = firebase.auth();
+        const db = firebase.firestore();
+        const storage = firebase.storage();
+
+        /***************************************************
+         * STATE & CONTEXT
+         ***************************************************/
+
+        const AuthContext = React.createContext();
+
+        const AuthProvider = ({children}) => {
+            const [user, setUser] = React.useState(null);
+            const [loading, setLoading] = React.useState(true);
+
+            React.useEffect(() => {
+                const unsubscribe = auth.onAuthStateChanged(async (firebaseUser) => {
+                    if (firebaseUser) {
+                        // Check if we already created the user profile, if not (admin login) treat as simple
+                        const doc = await db.collection('users').doc(firebaseUser.uid).get();
+                        if (doc.exists) {
+                             setUser({ uid: firebaseUser.uid, ...doc.data() });
+                        } else {
+                            // Fallback if record missing (shouldn't happen on register)
+                            setUser({ uid: firebaseUser.uid, name: firebaseUser.email, role: 'user' });
+                        }
+                    } else {
+                        setUser(null);
+                    }
+                    setLoading(false);
+                });
+                return unsubscribe;
+            }, []);
+
+            const login = async (email, pass) => {
+                try {
+                    await auth.signInWithEmailAndPassword(email, pass);
+                    return { success: true };
+                } catch(e) { return { success: false, msg: e.message }; }
+            };
+
+            const register = async (name, email, pass) => {
+                try {
+                    const res = await auth.createUserWithEmailAndPassword(email, pass);
+                    await db.collection('users').doc(res.user.uid).set({
+                        name: name,
+                        email: email,
+                        role: 'user', 
+                        joined: new Date().toISOString()
+                    });
+                    return { success: true };
+                } catch(e) { return { success: false, msg: e.message }; }
+            };
+
+            const logout = () => auth.signOut();
+
+            return (
+                <AuthContext.Provider value={{user, login, register, logout, loading}}>
+                    {!loading && children}
+                </AuthContext.Provider>
+            );
+        };
+
+        const PlayerContext = React.createContext();
+        
+        const PlayerProvider = ({children}) => {
+            const [current, setCurrent] = React.useState(null);
+            const [isPlaying, setIsPlaying] = React.useState(false);
+            const audioRef = React.useRef(new Audio());
+
+            const play = (song) => {
+                if(current?.id === song.id) {
+                    audioRef.current.play();
+                    setIsPlaying(true);
+                } else {
+                    audioRef.current.src = song.url; 
+                    audioRef.current.crossOrigin = "anonymous";
+                    audioRef.current.play();
+                    setCurrent(song);
+                    setIsPlaying(true);
+                }
+            };
+
+            const pause = () => {
+                audioRef.current.pause();
+                setIsPlaying(false);
+            };
+
+            return <PlayerContext.Provider value={{current, isPlaying, play, pause, audioRef}}>{children}</PlayerContext.Provider>;
+        };
+
+        /***************************************************
+         * UI COMPONENTS
+         ***************************************************/
+
+        const SongCard = ({ song, playFunc, isPlaying, activeId }) => (
+            <div className="bg-bgCard rounded-md p-4 transition duration-300 card-hover group relative">
+                <div className="aspect-square bg-gray-900 rounded-md overflow-hidden mb-4 relative shadow-lg">
+                    {song.coverUrl ? <img src={song.coverUrl} className="w-full h-full object-cover"/> : <div className="w-full h-full bg-gray-800 flex items-center justify-center"><i className="fas fa-music fa-2x"></i></div>}
+                    <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition flex items-center justify-center">
+                        <button onClick={() => playFunc(song)} className="w-12 h-12 bg-accentBlue text-white rounded-full flex items-center justify-center hover:scale-110 shadow-lg">
+                            <i className={`fas ${activeId === song.id && isPlaying ? 'fa-pause' : 'fa-play pl-1'}`}></i>
+                        </button>
+                    </div>
+                </div>
+                <h3 className="font-semibold text-white truncate">{song.title}</h3>
+                <p className="text-xs text-gray-400 mt-1 truncate">{song.artist}</p>
+            </div>
+        );
+
+        const LoginScreen = () => {
+            const { login, register } = React.useContext(AuthContext);
+            const [isReg, setIsReg] = React.useState(false);
+            const [f, setF] = React.useState({email:'', pass:'', name:''});
+            const [err, setErr] = React.useState('');
+            const [loading, setLoad] = React.useState(false);
+
+            const sub = async (e) => {
+                e.preventDefault();
+                setErr('');
+                setLoad(true);
+                const res = isReg ? await register(f.name, f.email, f.pass) : await login(f.email, f.pass);
+                setLoad(false);
+                if(!res.success) setErr(res.msg);
+            }
+
+            return (
+                <div className="w-full h-full flex items-center justify-center relative bg-bgMain">
+                    <div className="absolute inset-0 bg-cover opacity-20" style={{backgroundImage:"url('https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?q=80')"}}></div>
+                    <div className="bg-[#0e121a] border border-gray-800 p-8 rounded-xl shadow-2xl z-10 w-96 backdrop-blur-md">
+                        <div className="text-center mb-8">
+                             <h2 className="text-2xl font-bold">Smart Music Malawi</h2>
+                             <p className="text-brandGreen text-xs">Connected to Cloud</p>
+                        </div>
+                        {err && <div className="bg-red-900/50 p-2 text-red-200 text-xs rounded mb-4">{err}</div>}
+                        <form onSubmit={sub} className="space-y-4">
+                            {isReg && <input type="text" placeholder="Name" required className="w-full bg-[#1c232e] border border-gray-700 p-3 rounded text-white focus:border-brandRed outline-none" onChange={e=>setF({...f, name: e.target.value})} />}
+                            <input type="email" placeholder="Email" required className="w-full bg-[#1c232e] border border-gray-700 p-3 rounded text-white focus:border-brandRed outline-none" onChange={e=>setF({...f, email: e.target.value})} />
+                            <input type="password" placeholder="Password" required className="w-full bg-[#1c232e] border border-gray-700 p-3 rounded text-white focus:border-brandRed outline-none" onChange={e=>setF({...f, pass: e.target.value})} />
+                            <button disabled={loading} className="w-full bg-accentBlue hover:bg-blue-600 text-white font-semibold py-3 rounded transition flex items-center justify-center">
+                                {loading ? <i className="fas fa-spinner fa-spin"></i> : (isReg ? 'Join Community' : 'Sign In')}
+                            </button>
+                        </form>
+                        <p className="text-center text-gray-500 mt-6 cursor-pointer text-xs hover:text-white" onClick={()=>setIsReg(!isReg)}>
+                            {isReg ? 'Back to Login' : 'Create Free Account'}
+                        </p>
+                    </div>
+                </div>
+            );
+        };
+
+        const MainApp = () => {
+            const { user, logout } = React.useContext(AuthContext);
+            const { current, isPlaying, play, pause, audioRef } = React.useContext(PlayerContext);
+            const [page, setPage] = React.useState('home');
+            const [songs, setSongs] = React.useState([]);
+            const [progress, setProgress] = React.useState(0);
+            const [uploading, setUploading] = React.useState(false);
+
+            // Fetch songs from Firestore (Realtime)
+            React.useEffect(() => {
+                const unsubscribe = db.collection('songs')
+                    .orderBy('createdAt', 'desc')
+                    .onSnapshot(snapshot => {
+                        const songData = snapshot.docs.map(doc => ({id: doc.id, ...doc.data()}));
+                        setSongs(songData);
+                    });
+                return unsubscribe;
+            }, []);
+
+            React.useEffect(() => {
+                const aud = audioRef.current;
+                const update = () => setProgress((aud.currentTime / aud.duration) * 100 || 0);
+                const ended = () => { setIsPlaying(false); setProgress(0); };
+                aud.addEventListener('timeupdate', update);
+                aud.addEventListener('ended', ended);
+                return () => { aud.removeEventListener('timeupdate', update); aud.removeEventListener('ended', ended); }
+            }, []);
+
+            // Handle Upload
+            const handleUpload = async (e) => {
+                e.preventDefault();
+                setUploading(true);
+                try {
+                    const form = e.target;
+                    const audio = form.audio.files[0];
+                    const image = form.image.files[0];
+                    const timestamp = Date.now();
+                    
+                    // Upload Audio to 'music' folder
+                    // THIS ENSURES your storage is organized as /music/song.mp3
+                    const audioRef = storage.ref(`music/${timestamp}_${audio.name}`);
+                    await audioRef.put(audio);
+                    const audioUrl = await audioRef.getDownloadURL();
+
+                    let imageUrl = null;
+                    if(image) {
+                        const imgRef = storage.ref(`covers/${timestamp}_${image.name}`);
+                        await imgRef.put(image);
+                        imageUrl = await imgRef.getDownloadURL();
+                    }
+
+                    await db.collection('songs').add({
+                        title: form.title.value,
+                        genre: form.genre.value,
+                        artist: user.name,
+                        uploaderId: user.uid,
+                        url: audioUrl,
+                        coverUrl: imageUrl,
+                        createdAt: new Date().toISOString()
+                    });
+
+                    alert("Success! Your song is now online for everyone.");
+                    setPage('home');
+                } catch(error) {
+                    console.error(error);
+                    alert("Upload Failed: " + error.message);
+                }
+                setUploading(false);
+            };
+
+            const UploadView = () => (
+                <div className="p-8 max-w-2xl animate-fade-in">
+                    <h2 className="text-3xl font-bold mb-6">Studio Upload</h2>
+                    <form onSubmit={handleUpload} className="bg-bgCard p-8 rounded-xl space-y-6 shadow-xl">
+                        <div className="grid grid-cols-2 gap-4">
+                            <div>
+                                <label className="text-gray-400 text-xs uppercase mb-1 block">Track Title</label>
+                                <input name="title" required className="w-full bg-bgMain border border-gray-700 p-3 rounded text-white focus:border-accentBlue outline-none"/>
+                            </div>
+                             <div>
+                                <label className="text-gray-400 text-xs uppercase mb-1 block">Genre</label>
+                                <select name="genre" className="w-full bg-bgMain border border-gray-700 p-3 rounded text-white outline-none">
+                                    <option>Afropop</option><option>Hip Hop</option><option>Gospel</option><option>Reggae</option><option>Dancehall</option><option>Amapiano</option>
+                                </select>
+                            </div>
+                        </div>
+                        
+                        <div className="border-2 border-dashed border-gray-700 rounded-lg p-6 bg-black/20 text-center">
+                            <label className="text-gray-400 mb-2 block font-bold">Audio File (MP3/WAV)</label>
+                            <input name="audio" type="file" accept="audio/*" required className="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:bg-accentBlue file:text-white file:border-0 hover:file:bg-blue-600"/>
+                            <p className="text-xs text-gray-500 mt-2">Files are stored securely in the /music folder</p>
+                        </div>
+
+                        <div>
+                            <label className="text-gray-400 text-xs uppercase mb-1 block">Cover Art</label>
+                            <input name="image" type="file" accept="image/*" className="w-full text-sm text-gray-400 file:mr-4 file:py-2 file:px-4 file:rounded-full file:bg-gray-700 file:text-white file:border-0"/>
+                        </div>
+
+                        <button disabled={uploading} className={`w-full py-4 rounded font-bold shadow-lg transition flex items-center justify-center gap-2 ${uploading ? 'bg-gray-600' : 'bg-gradient-to-r from-brandRed to-brandGreen'}`}>
+                             {uploading ? <><i className="fas fa-circle-notch fa-spin"></i> Uploading to Cloud...</> : 'Publish WorldWide'}
+                        </button>
+                    </form>
+                </div>
+            );
+
+            return (
+                <div className="flex h-screen w-full">
+                    {/* Sidebar */}
+                    <div className="w-64 bg-bgSidebar flex flex-col border-r border-white/5 hidden md:flex">
+                        <div className="p-6">
+                            <h1 className="text-xl font-bold text-white flex gap-2 items-center"><i className="fas fa-play-circle text-accentBlue"></i> SMART MUSIC</h1>
+                        </div>
+                        <nav className="flex-1 px-4 space-y-1 text-gray-400 text-sm font-medium">
+                            <div onClick={()=>setPage('home')} className={`p-3 rounded flex items-center gap-3 cursor-pointer ${page==='home'?'text-white bg-white/5':''}`}><i className="fas fa-home w-5"></i> Home</div>
+                            <div className="p-3 rounded flex items-center gap-3 cursor-pointer hover:text-white"><i className="fas fa-search w-5"></i> Search</div>
+                            <div className="mt-6 uppercase text-xs font-bold tracking-widest pl-3 mb-2">My Library</div>
+                            <div className="p-3 rounded flex items-center gap-3 cursor-pointer hover:text-white"><i className="fas fa-heart w-5"></i> Liked</div>
+                        </nav>
+                        <div className="p-4 bg-black/20 border-t border-white/5">
+                            <div className="flex items-center gap-3 mb-3">
+                                <div className="w-8 h-8 rounded-full bg-brandRed flex items-center justify-center font-bold text-white text-xs">{user.name[0]}</div>
+                                <div className="text-xs">
+                                    <div className="text-white font-bold">{user.name}</div>
+                                    <div className="text-gray-500">Music Lover</div>
+                                </div>
+                            </div>
+                            <button onClick={logout} className="w-full text-center text-xs text-gray-500 hover:text-white border border-gray-700 rounded py-1">Logout</button>
+                        </div>
+                    </div>
+
+                    {/* Main Area */}
+                    <div className="flex-1 bg-bgMain relative flex flex-col min-w-0">
+                         {/* Header */}
+                        <div className="sticky top-0 bg-[#0B0F15]/90 backdrop-blur-md z-20 px-8 py-4 flex justify-between items-center border-b border-white/5">
+                            <div className="flex items-center gap-4 text-gray-400 w-full">
+                                <i className="fas fa-bars md:hidden" onClick={()=>alert("Mobile menu coming soon")}></i>
+                                <div className="bg-[#1C232E] rounded-full px-4 py-2 flex items-center w-64 md:w-96 transition focus-within:ring-1 focus-within:ring-accentBlue">
+                                    <i className="fas fa-search mr-3"></i>
+                                    <input type="text" placeholder="Search artists, songs..." className="bg-transparent w-full outline-none text-white text-sm" />
+                                </div>
+                            </div>
+                            <button onClick={()=>setPage('upload')} className="bg-white/10 hover:bg-white/20 text-white px-6 py-2 rounded-full text-sm font-bold whitespace-nowrap ml-4 transition flex items-center gap-2">
+                                <i className="fas fa-cloud-upload-alt"></i> <span>Upload</span>
+                            </button>
+                        </div>
+
+                        {/* Content */}
+                        <div className="flex-1 overflow-y-auto p-8 pb-32 scroll-smooth">
+                            {page === 'upload' ? <UploadView/> : (
+                                <>
+                                    {/* Hero */}
+                                    <div className="hero-gradient h-64 rounded-2xl p-8 flex flex-col justify-center mb-8 relative group shadow-2xl transition hover:shadow-accentBlue/20">
+                                        <div className="z-10 animate-fade-in-up">
+                                            <span className="text-xs font-bold tracking-widest text-blue-400 uppercase">Live from Malawi</span>
+                                            <h1 className="text-5xl font-extrabold mb-4 mt-2 text-white drop-shadow-lg">The Pulse of <span className="text-brandRed">Africa</span></h1>
+                                            <p className="text-gray-200 max-w-lg shadow-black drop-shadow-md">Connect with the sounds of home. Stream, upload, and share instantly.</p>
+                                        </div>
+                                    </div>
+
+                                    {/* Songs Grid */}
+                                    <h2 className="text-xl font-bold mb-4 flex items-center gap-2"><i className="fas fa-fire text-brandRed"></i> Fresh Uploads</h2>
+                                    {songs.length === 0 ? (
+                                        <div className="text-center py-12 text-gray-500">
+                                            <i className="fas fa-cloud text-4xl mb-3"></i>
+                                            <p>No songs yet. Be the first to Upload!</p>
+                                        </div>
+                                    ) : (
+                                        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-6">
+                                            {songs.map(s => <SongCard key={s.id} song={s} playFunc={isPlaying && current?.id === s.id ? pause : play} isPlaying={isPlaying} activeId={current?.id} />)}
+                                        </div>
+                                    )}
+                                </>
+                            )}
+                        </div>
+
+                        {/* Player */}
+                        <div className="h-24 bg-bgPlayer border-t border-white/5 flex items-center px-6 shrink-0 z-30 justify-between shadow-[0_-5px_15px_rgba(0,0,0,0.5)]">
+                            <div className="w-[30%] flex items-center gap-4 overflow-hidden">
+                                {current ? (
+                                    <>
+                                        <div className="w-14 h-14 rounded bg-gray-800 shrink-0 overflow-hidden relative group">
+                                            {current.coverUrl ? <img src={current.coverUrl} className="w-full h-full object-cover"/> : <div className="w-full h-full flex items-center justify-center bg-gray-700"><i className="fas fa-music text-gray-500"></i></div>}
+                                        </div>
+                                        <div className="truncate">
+                                            <h4 className="text-white text-sm font-bold truncate">{current.title}</h4>
+                                            <p className="text-gray-400 text-xs truncate">{current.artist}</p>
+                                        </div>
+                                        <i className="fas fa-heart text-accentBlue ml-2"></i>
+                                    </>
+                                ) : <div className="text-gray-500 text-sm flex items-center gap-2"><i className="fas fa-headphones"></i> Choose a track</div>}
+                            </div>
+                            
+                            <div className="flex-1 max-w-xl flex flex-col items-center">
+                                <div className="flex gap-6 mb-2 text-gray-300 items-center">
+                                    <i className="fas fa-random text-xs text-gray-500 hover:text-white cursor-pointer"></i>
+                                    <i className="fas fa-step-backward cursor-pointer hover:text-white"></i>
+                                    <button onClick={current ? (isPlaying ? pause : ()=>play(current)) : null} className="w-10 h-10 bg-white text-black rounded-full flex items-center justify-center hover:scale-110 transition shadow-lg shadow-white/10"><i className={`fas ${isPlaying?'fa-pause':'fa-play pl-1'}`}></i></button>
+                                    <i className="fas fa-step-forward cursor-pointer hover:text-white"></i>
+                                    <i className="fas fa-redo text-xs text-gray-500 hover:text-white cursor-pointer"></i>
+                                </div>
+                                <div className="w-full flex items-center gap-3 text-xs text-gray-500 font-mono">
+                                    <span>0:00</span>
+                                    <div className="flex-1 h-1 bg-gray-700 rounded-full overflow-hidden relative group cursor-pointer">
+                                        <div className="h-full bg-accentBlue absolute" style={{width:`${progress}%`}}></div>
+                                        <div className="h-full bg-white opacity-0 group-hover:opacity-100 absolute w-full transition-opacity"></div>
+                                    </div>
+                                    <span>--:--</span>
+                                </div>
+                            </div>
+
+                            <div className="w-[30%] flex justify-end gap-3 text-gray-400 items-center">
+                                <i className="fas fa-microphone text-xs hover:text-white"></i>
+                                <i className="fas fa-volume-up hover:text-white cursor-pointer ml-2"></i>
+                                <div className="w-20 h-1 bg-gray-600 rounded-full overflow-hidden">
+                                    <div className="h-full bg-gray-400 w-2/3"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const Root = () => (
+            <AuthProvider>
+                <PlayerProvider>
+                    <MainApp />
+                </PlayerProvider>
+            </AuthProvider>
+        );
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<Root />);
+    </script>
+</body>
+</html>
